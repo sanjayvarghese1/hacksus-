@@ -10,7 +10,6 @@ import {
   parseRFP,
   proposalChat,
   generateFullProposal,
-  parseUploadedProposal,
   editProposalSection,
   extractChartData,
   critiqueProposal,
@@ -189,7 +188,9 @@ export default function ApplyPage() {
   /* ─── Upload state ─── */
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadFileName, setUploadFileName] = useState("");
-  const [parsingUpload, setParsingUpload] = useState(false);
+  const [uploadingExisting, setUploadingExisting] = useState(false);
+  const [uploadPrice, setUploadPrice] = useState("");
+  const [uploadTimeline, setUploadTimeline] = useState("");
 
   /* ─── Generating full proposal ─── */
   const [generatingProposal, setGeneratingProposal] = useState(false);
@@ -334,22 +335,70 @@ export default function ApplyPage() {
     setGeneratingProposal(false);
   };
 
-  /* ═══ STEP 3b: Upload & Parse ═══ */
-  const handleParseUpload = async () => {
-    if (!uploadFile) return;
-    setParsingUpload(true);
-    try {
-      const text = await uploadFile.text();
-      const parsed = await parseUploadedProposal(text);
-      setSections(normalizeSections(parsed.sections));
-      setTotalPrice(parsed.extracted_price);
-      setTimelineSummary(parsed.extracted_timeline);
-      setProposalTitle(`Proposal for ${(contract?.title as string) || "Contract"}`);
-      setStep("editor");
-    } catch {
-      alert("Failed to parse proposal. Make sure it's a text-readable file.");
+  /* ═══ STEP 3b: Upload Existing (No AI Edits) ═══ */
+  const readFileAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("Failed to read file"));
+      reader.readAsDataURL(file);
+    });
+
+  const handleSubmitUploadedProposal = async () => {
+    if (!user) {
+      alert("Please sign in to submit.");
+      return;
     }
-    setParsingUpload(false);
+    if (!uploadFile) {
+      alert("Please upload a vendor response file first.");
+      return;
+    }
+
+    setUploadingExisting(true);
+    try {
+      const fileDataUrl = await readFileAsDataUrl(uploadFile);
+      let textSnippet = "Uploaded existing vendor response.";
+      try {
+        const maybeText = await uploadFile.text();
+        if (maybeText && maybeText.trim()) {
+          textSnippet = maybeText.slice(0, 500);
+        }
+      } catch {
+        // Binary files may not be text-readable; keep a generic snippet.
+      }
+
+      await addDoc(collection(db, "proposals"), {
+        contract_id: contractId,
+        vendor_id: user.uid,
+        vendor_name: profile?.company_name || "Unknown",
+        price: uploadPrice.trim() || "N/A",
+        timeline: uploadTimeline.trim() || "N/A",
+        experience: textSnippet,
+        proposal_file: fileDataUrl,
+        proposal_file_name: uploadFile.name,
+        proposal_file_mime: uploadFile.type || "application/octet-stream",
+        proposal_type: "uploaded",
+        ai_score: null,
+        risk_level: null,
+        created_at: new Date().toISOString(),
+      });
+
+      if (contract?.posted_by) {
+        await addDoc(collection(db, "notifications"), {
+          user_id: contract.posted_by as string,
+          type: "new_proposal",
+          message: `${profile?.company_name} uploaded a proposal for "${contract.title}"`,
+          read: false,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      router.push(`/contracts/${contractId}`);
+    } catch (err) {
+      console.error("Uploaded proposal submission failed:", err);
+      alert("Failed to submit uploaded proposal. Please try again.");
+      setUploadingExisting(false);
+    }
   };
 
   /* ═══ STEP 4: Edit section ═══ */
@@ -680,7 +729,7 @@ export default function ApplyPage() {
           <div className="space-y-6">
             <div className="text-center mb-2">
               <h2 className="text-2xl font-bold text-[var(--foreground)]">How would you like to create your proposal?</h2>
-              <p className="text-sm text-[var(--muted)] mt-2">Choose your preferred method — our AI will help you build a winning proposal either way.</p>
+              <p className="text-sm text-[var(--muted)] mt-2">Choose your preferred method: build with AI from scratch, or upload an existing vendor response directly.</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
@@ -701,17 +750,17 @@ export default function ApplyPage() {
                 </div>
               </button>
 
-              {/* Edit Existing */}
+              {/* Upload Existing */}
               <button onClick={() => setStep("upload_edit")} className="group bg-white border-2 border-[var(--divider)] hover:border-blue-400 rounded-2xl p-8 text-left transition-all hover:shadow-lg">
                 <div className="w-14 h-14 bg-blue-100 group-hover:bg-blue-200 rounded-full flex items-center justify-center mb-5 transition-colors">
                   <svg className="w-7 h-7 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
                 </div>
-                <h3 className="text-lg font-bold text-[var(--foreground)] mb-2">Edit Existing Proposal</h3>
-                <p className="text-sm text-[var(--muted)] leading-relaxed mb-4">Upload your existing proposal document. Our AI will parse it into sections so you can edit, enhance, and refine each part before submitting.</p>
+                <h3 className="text-lg font-bold text-[var(--foreground)] mb-2">Upload Existing Response</h3>
+                <p className="text-sm text-[var(--muted)] leading-relaxed mb-4">Upload your existing proposal document as-is. It is submitted directly to the RFP owner for review and analysis without AI rewrites.</p>
                 <div className="flex flex-wrap gap-2">
-                  <span className="bg-blue-50 text-blue-600 px-2.5 py-1 rounded-lg text-xs font-medium">Upload &amp; Parse</span>
-                  <span className="bg-blue-50 text-blue-600 px-2.5 py-1 rounded-lg text-xs font-medium">Section Editor</span>
-                  <span className="bg-blue-50 text-blue-600 px-2.5 py-1 rounded-lg text-xs font-medium">AI Refinement</span>
+                  <span className="bg-blue-50 text-blue-600 px-2.5 py-1 rounded-lg text-xs font-medium">Direct Upload</span>
+                  <span className="bg-blue-50 text-blue-600 px-2.5 py-1 rounded-lg text-xs font-medium">No AI Edits</span>
+                  <span className="bg-blue-50 text-blue-600 px-2.5 py-1 rounded-lg text-xs font-medium">Owner Review</span>
                 </div>
               </button>
             </div>
@@ -940,8 +989,8 @@ export default function ApplyPage() {
         {step === "upload_edit" && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg font-bold text-[var(--foreground)]">Upload Your Existing Proposal</h2>
-              <p className="text-xs text-[var(--muted)] mt-1">Upload a text-based proposal document. Our AI will parse it into editable sections.</p>
+              <h2 className="text-lg font-bold text-[var(--foreground)]">Upload Existing Vendor Response</h2>
+              <p className="text-xs text-[var(--muted)] mt-1">This sends your file directly to the RFP owner for review. No AI parsing, rewriting, or editing is applied.</p>
             </div>
 
             <div className="card !p-8">
@@ -949,7 +998,7 @@ export default function ApplyPage() {
                 <input type="file" accept=".txt,.doc,.docx,.pdf" onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) {
-                    if (f.size > 700_000) { alert("File must be under 700 KB."); return; }
+                    if (f.size > 5_000_000) { alert("File must be under 5 MB."); return; }
                     setUploadFile(f);
                     setUploadFileName(f.name);
                   }
@@ -966,19 +1015,31 @@ export default function ApplyPage() {
                   <div className="text-center">
                     <svg className="w-10 h-10 text-[var(--muted)] mx-auto mb-3 group-hover:text-[var(--primary)] transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
                     <p className="text-sm font-medium text-[var(--foreground)]">Click to upload proposal document</p>
-                    <p className="text-xs text-[var(--muted)] mt-1">TXT files recommended &middot; Up to 700 KB</p>
+                    <p className="text-xs text-[var(--muted)] mt-1">PDF, DOC, DOCX, TXT &middot; Up to 5 MB</p>
                   </div>
                 )}
               </label>
 
               {uploadFile && (
-                <button onClick={handleParseUpload} disabled={parsingUpload} className="mt-5 w-full btn-primary flex items-center justify-center gap-2 !py-3.5">
-                  {parsingUpload ? (
-                    <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Parsing with AI...</>
-                  ) : (
-                    <><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>Parse &amp; Load into Editor</>
-                  )}
-                </button>
+                <div className="mt-5 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-[var(--muted)] mb-1.5">Quoted Price (optional)</label>
+                      <input value={uploadPrice} onChange={(e) => setUploadPrice(e.target.value)} placeholder="e.g., 45000" className="input-field" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[var(--muted)] mb-1.5">Timeline (optional)</label>
+                      <input value={uploadTimeline} onChange={(e) => setUploadTimeline(e.target.value)} placeholder="e.g., 12 weeks" className="input-field" />
+                    </div>
+                  </div>
+                  <button onClick={handleSubmitUploadedProposal} disabled={uploadingExisting} className="w-full btn-primary flex items-center justify-center gap-2 !py-3.5">
+                    {uploadingExisting ? (
+                      <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Submitting...</>
+                    ) : (
+                      <><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2z" /></svg>Submit Uploaded Proposal</>
+                    )}
+                  </button>
+                </div>
               )}
             </div>
 

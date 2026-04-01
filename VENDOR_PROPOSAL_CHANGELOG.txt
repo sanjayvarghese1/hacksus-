@@ -1,0 +1,64 @@
+Vendor Proposal Flow Change Log
+Date: 2026-04-01
+
+Goal
+- Disable AI editing/parsing for uploaded vendor proposals.
+- Keep "Build from Scratch" flow available.
+- Ensure uploaded vendor files are viewable/downloadable by contract owner and in insights.
+
+Files Changed
+
+1) src/app/contracts/[id]/apply/page.tsx
+- Removed AI parse path for uploaded proposals:
+  - Removed parseUploadedProposal import usage in upload flow.
+  - Replaced handleParseUpload() with direct file submission flow.
+- Added direct upload submission logic (no AI rewrite):
+  - Added readFileAsDataUrl(file) helper.
+  - Added handleSubmitUploadedProposal() to submit uploaded file directly to Firestore proposals collection.
+- Added new upload form state:
+  - uploadingExisting
+  - uploadPrice
+  - uploadTimeline
+- Updated method selection card text:
+  - "Edit Existing Proposal" -> "Upload Existing Response"
+  - Clarified this path uses direct upload and no AI edits.
+- Updated upload step UI text:
+  - Explicitly states no AI parsing/rewriting/editing.
+- Increased upload file size limit:
+  - 700 KB -> 5 MB.
+- Added optional metadata inputs for uploaded flow:
+  - Quoted Price
+  - Timeline
+- Added direct submit button:
+  - "Submit Uploaded Proposal" (replaces parse/edit button).
+
+2) src/app/contracts/[id]/page.tsx
+- Enhanced uploaded proposal display for owner view:
+  - For proposals without proposal_data and with proposal_file:
+    - If proposal_file is a data URL, show:
+      - Open Uploaded File
+      - Download Uploaded File
+    - Else, keep existing text-preview details behavior.
+- Result:
+  - Owner can access the exact vendor-uploaded file directly.
+
+3) src/app/insights/page.tsx
+- Enhanced uploaded proposal display in insights view:
+  - For proposals without proposal_data and with proposal_file:
+    - If proposal_file is a data URL, show:
+      - Open Uploaded File
+      - Download Uploaded File
+    - Else, keep existing text-preview details behavior.
+- Result:
+  - Insights users can access exact uploaded file directly.
+
+Behavior After Changes
+- Build from Scratch flow: unchanged (AI-assisted path still available).
+- Upload Existing Response flow:
+  - File is submitted as-is to proposals collection.
+  - No AI parsing/editing/refinement occurs in this path.
+- Contract owner + insights pages:
+  - Can open/download original uploaded file when stored as data URL.
+
+Notes
+- .env.local and package-lock.json were changed during setup/security update work, not as part of this vendor-upload behavior feature.
